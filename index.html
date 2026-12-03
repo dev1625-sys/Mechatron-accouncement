@@ -604,7 +604,7 @@ footer:before {
   z-index: 20;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.4s ease;
+  transition: opacity 0.35s ease;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -615,6 +615,9 @@ footer:before {
   backdrop-filter: none;
   padding: 0;
   overflow: visible;
+  contain: layout style;
+  transform: translate3d(0, -50%, 0);
+  backface-visibility: hidden;
 }
 #robot-hud.visible {
   opacity: 1;
@@ -632,7 +635,8 @@ footer:before {
   width: 280px;
   height: 400px;
   overflow: visible;
-  filter: drop-shadow(0 14px 26px rgba(0, 0, 0, 0.72));
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
 }
 
 /* CAD Blueprint Wireframe */
@@ -647,20 +651,15 @@ footer:before {
   opacity: 0.08;
 }
 
-/* Individual flying parts */
+/* Individual flying parts — GPU-composited without per-frame fill-box/filter repaints */
 .mecha-part {
   will-change: transform, opacity;
-  transform-box: fill-box;
-  transform-origin: center center;
-}
-.mecha-part.docked {
-  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.6));
+  backface-visibility: hidden;
 }
 
 /* Shockwave ring on 100% completion */
 #shockwave-ring {
-  transform-box: fill-box;
-  transform-origin: center center;
+  transform-origin: 140px 185px;
   opacity: 0;
   transform: scale(0.3);
 }
@@ -675,18 +674,16 @@ footer:before {
 
 /* Gentle hover float once assembled */
 #robot-hud.online #mecha-svg {
-  filter: drop-shadow(0 18px 32px rgba(0, 0, 0, 0.8)) drop-shadow(0 0 18px rgba(245, 158, 11, 0.16));
   animation: mechaFloat 3.4s ease-in-out infinite;
 }
 @keyframes mechaFloat {
-  0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-7px); }
+  0%, 100% { transform: translate3d(0, 0px, 0); }
+  50% { transform: translate3d(0, -7px, 0); }
 }
 
 /* Reactor pulse */
 .arc-pulse {
-  transform-box: fill-box;
-  transform-origin: center center;
+  transform-origin: 140px 146px;
   animation: pulseCore 2.4s ease-in-out infinite;
 }
 
@@ -696,7 +693,7 @@ footer:before {
     right: 12px;
     top: auto;
     bottom: 14px;
-    transform: none;
+    transform: translate3d(0, 0, 0);
     width: 170px;
     height: 240px;
   }
@@ -707,6 +704,13 @@ footer:before {
 }
 
 @media (max-width: 960px) {
+  body:after {
+    display: none;
+  }
+  .stat, .card, .countdown-bar {
+    backdrop-filter: none;
+    background: rgba(16, 21, 28, 0.96);
+  }
   .links {
     display: none;
     position: absolute;
@@ -1270,74 +1274,102 @@ sections.forEach(s => navObserver.observe(s));
 // ============================================================================
 // SCROLL-DRIVEN 6-PART MECHA ROBOT FLYING ASSEMBLY ENGINE (60FPS RAF LERP)
 // ============================================================================
+// SCROLL-DRIVEN 6-PART MECHA ROBOT FLYING ASSEMBLY ENGINE (60FPS GPU COMPOSITED)
+// ============================================================================
 (function initMechaAssembly() {
   const hud = $("#robot-hud");
 
   if (!hud) return;
 
   // Define 6 distinct flying robot modules with off-screen entry trajectories
+  // cx, cy represent each module's visual center in SVG userSpace coordinates
   const modules = [
     {
       el: $("#part-torso"),
       trails: document.querySelectorAll("#part-torso .thruster-trail"),
+      cx: 140,
+      cy: 154,
       start: 0.03,
       end: 0.21,
       fromX: 0,
       fromY: -220,
       fromRot: -16,
-      fromScale: 0.65
+      fromScale: 0.65,
+      docked: false
     },
     {
       el: $("#part-arm-l"),
       trails: [],
+      cx: 66,
+      cy: 180,
       start: 0.17,
       end: 0.36,
       fromX: -240,
       fromY: -60,
       fromRot: -48,
-      fromScale: 0.72
+      fromScale: 0.72,
+      docked: false
     },
     {
       el: $("#part-arm-r"),
       trails: [],
+      cx: 214,
+      cy: 180,
       start: 0.30,
       end: 0.49,
       fromX: 240,
       fromY: -60,
       fromRot: 48,
-      fromScale: 0.72
+      fromScale: 0.72,
+      docked: false
     },
     {
       el: $("#part-legs"),
       trails: document.querySelectorAll("#part-legs .thruster-trail"),
+      cx: 140,
+      cy: 285,
       start: 0.46,
       end: 0.67,
       fromX: 0,
       fromY: 250,
       fromRot: 14,
-      fromScale: 0.75
+      fromScale: 0.75,
+      docked: false
     },
     {
       el: $("#part-head"),
       trails: [],
+      cx: 140,
+      cy: 65,
       start: 0.64,
       end: 0.83,
       fromX: 0,
       fromY: -230,
       fromRot: 22,
-      fromScale: 0.68
+      fromScale: 0.68,
+      docked: false
     },
     {
       el: $("#part-wings"),
       trails: document.querySelectorAll("#part-wings .thruster-trail"),
+      cx: 140,
+      cy: 112,
       start: 0.80,
       end: 0.96,
       fromX: 0,
       fromY: -180,
       fromRot: 0,
-      fromScale: 1.38
+      fromScale: 1.38,
+      docked: false
     }
   ];
+
+  // Pre-set explicit SVG userSpace transform-origins once (avoids per-frame fill-box layout recalculation)
+  modules.forEach(mod => {
+    if (mod.el) {
+      mod.el.style.transformOrigin = `${mod.cx}px ${mod.cy}px`;
+    }
+  });
 
   function clamp(v, min, max) {
     return Math.max(min, Math.min(max, v));
@@ -1349,44 +1381,65 @@ sections.forEach(s => navObserver.observe(s));
     return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
   }
 
+  let cachedMaxScroll = 1;
   let currentScroll = 0;
   let targetScroll = 0;
+  let rafId = null;
+  let isVisible = false;
+  let isOnline = false;
+
+  function updateMetrics() {
+    cachedMaxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    targetScroll = getScrollProgress();
+  }
 
   function getScrollProgress() {
-    const scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
-    const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-    return clamp(scrollTop / maxScroll, 0, 1);
+    const scrollTop = window.scrollY || window.pageYOffset || 0;
+    return clamp(scrollTop / cachedMaxScroll, 0, 1);
+  }
+
+  function scheduleTick() {
+    if (rafId === null) {
+      rafId = requestAnimationFrame(animateLoop);
+    }
   }
 
   window.addEventListener("scroll", () => {
     targetScroll = getScrollProgress();
+    scheduleTick();
   }, { passive: true });
 
   window.addEventListener("resize", () => {
-    targetScroll = getScrollProgress();
+    updateMetrics();
+    scheduleTick();
   }, { passive: true });
 
-  function animateLoop() {
-    // Smooth lerp interpolation for silky flying trajectories
-    currentScroll += (targetScroll - currentScroll) * 0.14;
-    if (Math.abs(targetScroll - currentScroll) < 0.0004) {
-      currentScroll = targetScroll;
-    }
+  window.addEventListener("load", () => {
+    updateMetrics();
+    scheduleTick();
+  }, { passive: true });
 
+  function renderFrame() {
     // Reveal floating Mecha cleanly as soon as user starts scrolling down
-    if (currentScroll > 0.02) {
-      hud.classList.add("visible");
-    } else {
-      hud.classList.remove("visible");
+    const shouldShow = currentScroll > 0.02;
+    if (shouldShow !== isVisible) {
+      isVisible = shouldShow;
+      hud.classList.toggle("visible", isVisible);
     }
 
     // Map overall assembly completion from 3% to 96% scroll
     const overallProgress = clamp((currentScroll - 0.03) / 0.93, 0, 1);
     const pct = Math.round(overallProgress * 100);
 
-    modules.forEach(mod => {
-      if (!mod.el) return;
+    for (let i = 0; i < modules.length; i++) {
+      const mod = modules[i];
+      if (!mod.el) continue;
+
       const rawT = clamp((currentScroll - mod.start) / (mod.end - mod.start), 0, 1);
+
+      // Skip DOM writes for modules still completely off-screen at rest
+      if (rawT <= 0 && mod.docked === "hidden") continue;
+
       const eased = rawT >= 1 ? 1 : easeOutBack(rawT);
       const inv = 1 - eased;
 
@@ -1396,36 +1449,48 @@ sections.forEach(s => navObserver.observe(s));
       const scale = (mod.fromScale + (1 - mod.fromScale) * eased).toFixed(3);
       const opacity = clamp(rawT * 1.6, 0, 1).toFixed(3);
 
-      mod.el.style.transform = `translate(${tx}px, ${ty}px) rotate(${rot}deg) scale(${scale})`;
+      mod.el.style.transform = `translate3d(${tx}px, ${ty}px, 0) rotate(${rot}deg) scale(${scale})`;
       mod.el.style.opacity = opacity;
+      mod.docked = rawT <= 0 ? "hidden" : (rawT >= 0.98 ? "locked" : "moving");
 
       // Glowing amber thruster exhaust trails visible during flight, fading out once locked
-      const trailAlpha = rawT > 0.05 && rawT < 0.97 ? Math.sin(rawT * Math.PI).toFixed(2) : "0";
-      mod.trails.forEach(tr => {
-        tr.style.opacity = trailAlpha;
-      });
-
-      if (rawT >= 0.98) {
-        mod.el.classList.add("docked");
-      } else {
-        mod.el.classList.remove("docked");
+      if (mod.trails.length > 0) {
+        const trailAlpha = rawT > 0.05 && rawT < 0.97 ? Math.sin(rawT * Math.PI).toFixed(2) : "0";
+        for (let j = 0; j < mod.trails.length; j++) {
+          mod.trails[j].style.opacity = trailAlpha;
+        }
       }
-    });
-
-    // Trigger 100% completion shockwave & floating glow
-    if (pct >= 100) {
-      hud.classList.add("online");
-    } else {
-      hud.classList.remove("online");
     }
 
-    requestAnimationFrame(animateLoop);
+    // Trigger 100% completion shockwave & floating glow
+    const shouldBeOnline = pct >= 100;
+    if (shouldBeOnline !== isOnline) {
+      isOnline = shouldBeOnline;
+      hud.classList.toggle("online", isOnline);
+    }
+  }
+
+  function animateLoop() {
+    rafId = null;
+    const delta = targetScroll - currentScroll;
+
+    if (Math.abs(delta) < 0.0005) {
+      currentScroll = targetScroll;
+      renderFrame();
+      // Sleep RAF loop until next scroll/resize event to save mobile CPU/GPU
+      return;
+    }
+
+    // Responsive lerp interpolation for silky touch-scroll trajectories
+    currentScroll += delta * 0.22;
+    renderFrame();
+    rafId = requestAnimationFrame(animateLoop);
   }
 
   // Initialize starting position immediately on load
-  targetScroll = getScrollProgress();
+  updateMetrics();
   currentScroll = targetScroll;
-  requestAnimationFrame(animateLoop);
+  renderFrame();
 })();
 </script>
 </body>
